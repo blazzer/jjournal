@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"journal/allowlist"
 	"journal/lj"
 	"journal/metrics"
 	"journal/outbound"
@@ -40,8 +41,6 @@ func run(args []string) int {
 	switch cmd {
 	case "serve":
 		return cmdServe(args)
-	case "invite":
-		return cmdInvite(args)
 	case "backup":
 		return cmdBackup(args)
 	case "restore":
@@ -56,44 +55,12 @@ func run(args []string) int {
 	}
 }
 
-func cmdInvite(args []string) int {
-	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
-	fs.SetOutput(os.Stderr)
-	admin := fs.Bool("admin", false, "grant admin on the new profile")
-	if err := fs.Parse(args); err != nil {
-		return 2
-	}
-	cfg, err := loadConfig(false)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	st, err := store.OpenWithDataDir(cfg.DBPath, cfg.Secret, cfg.DataDir)
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	defer st.Close()
-	token, err := st.CreateInvite(context.Background(), 0, *admin, time.Now())
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	fmt.Println(cfg.BaseURL + "/signup?invite=" + token)
-	return 0
-}
-
 func cmdDemo(args []string) int {
 	if err := ensureDemoEnv(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	url, err := demoInviteURL()
-	if err != nil {
-		fmt.Fprintln(os.Stderr, err)
-		return 1
-	}
-	fmt.Println(url)
+	fmt.Println("Demo handles: ada (admin), bob. Create those profiles at /signup.")
 	return cmdServe(args)
 }
 
@@ -112,6 +79,15 @@ func ensureDemoEnv() error {
 	}
 	if os.Getenv("DB_PATH") == "" {
 		if err := os.Setenv("DB_PATH", filepath.Join(data, "demo.db")); err != nil {
+			return err
+		}
+	}
+	if os.Getenv("ALLOWLIST_FILE") == "" {
+		path := filepath.Join(data, "demo-allowlist.txt")
+		if err := os.WriteFile(path, []byte("ada admin\nbob\n"), 0o600); err != nil {
+			return err
+		}
+		if err := os.Setenv("ALLOWLIST_FILE", path); err != nil {
 			return err
 		}
 	}
@@ -134,23 +110,6 @@ func ensureDemoEnv() error {
 		}
 	}
 	return os.Setenv("SECRET_KEY", strings.TrimSpace(string(b)))
-}
-
-func demoInviteURL() (string, error) {
-	cfg, err := loadConfig(false)
-	if err != nil {
-		return "", err
-	}
-	st, err := store.OpenWithDataDir(cfg.DBPath, cfg.Secret, cfg.DataDir)
-	if err != nil {
-		return "", err
-	}
-	defer st.Close()
-	token, err := st.CreateInvite(context.Background(), 0, true, time.Now())
-	if err != nil {
-		return "", err
-	}
-	return cfg.BaseURL + "/signup?invite=" + token, nil
 }
 
 func loadConfig(requireContact bool) (web.Config, error) {
@@ -244,6 +203,12 @@ func serve(ctx context.Context, cfg web.Config) error {
 		st.Close()
 		return err
 	}
+	list, err := allowlist.Load(cfg.AllowlistFile)
+	if err != nil {
+		st.Close()
+		return err
+	}
+	h.Allow = list
 	h.Modern = mod
 	h.Metrics = reg
 	srv := &http.Server{Addr: cfg.ListenAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}

@@ -139,6 +139,9 @@ func boot(t *testing.T, newFront FrontFactory) (*store.Store, *httptest.Server, 
 		t.Fatal(err)
 	}
 	fake := &lj.Fake{Password: map[string]string{"ada": lj.PasswordMD5("secret")}}
+	if _, err := st.UpsertLogin(t.Context(), "ada", "Ada", fake.Password["ada"], "cookie"); err != nil {
+		t.Fatal(err)
+	}
 	h, err := web.New(web.Config{
 		Secret: key, BaseURL: "http://127.0.0.1:8080", SiteName: "Journal",
 		LJSource: "xmlrpc", UserpicDir: t.TempDir(), ImageDir: t.TempDir(),

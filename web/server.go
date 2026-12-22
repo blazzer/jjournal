@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"log/slog"
 
+	"journal/allowlist"
 	"journal/lj"
 	"journal/metrics"
 	"journal/outbound"
@@ -41,6 +42,7 @@ type Server struct {
 	Limit   Limiter
 	Vaults  *vault.Cache
 	Limits  *ratelimit.Gate
+	Allow   *allowlist.List
 	files   http.Handler
 	handler http.Handler
 }
@@ -109,6 +111,13 @@ func Run(ctx context.Context, cfg Config) error {
 	h, err := New(cfg, st, src, worker, pics, images, nil)
 	if err != nil {
 		return err
+	}
+	if cfg.AllowlistFile != "" {
+		list, err := allowlist.Load(cfg.AllowlistFile)
+		if err != nil {
+			return err
+		}
+		h.Allow = list
 	}
 	srv := &http.Server{Addr: cfg.ListenAddr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
 	errCh := make(chan error, 1)

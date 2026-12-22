@@ -6,3 +6,4 @@ data/
 *.exe
 secret.key
 .env
+allowlist.txt

@@ -1,0 +1,4 @@
+# One handle per line. Add "admin" after a handle to make that profile an admin.
+# Copy this file to allowlist.txt. Do not commit allowlist.txt.
+ada admin
+bob

@@ -11,10 +11,12 @@ services:
       DATA_DIR: /data
       METRICS_ADDR: 127.0.0.1:9091
       LJ_SOURCE: ${LJ_SOURCE:-xmlrpc}
+      ALLOWLIST_FILE: /data/allowlist.txt
       USERPIC_DIR: /data/userpics
       IMAGE_CACHE_DIR: /data/images
     volumes:
       - journal-data:/data
+      - ./allowlist.txt:/data/allowlist.txt:ro
     expose:
       - "8080"
     mem_limit: 512m

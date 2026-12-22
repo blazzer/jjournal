@@ -57,4 +57,3 @@ func TestLoggedOutPageUsesModern(t *testing.T) {
 		t.Fatal(res.StatusCode, string(body))
 	}
 }
-

@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/base64"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,24 +24,9 @@ func TestBackupCommand(t *testing.T) {
 	}
 }
 
-func TestInviteCommand(t *testing.T) {
-	dir := t.TempDir()
-	t.Setenv("SECRET_KEY", base64.StdEncoding.EncodeToString(bytesRepeat()))
-	t.Setenv("DB_PATH", filepath.Join(dir, "j.db"))
-	t.Setenv("DATA_DIR", dir)
-	t.Setenv("BASE_URL", "http://127.0.0.1:8080")
-	old := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	os.Stdout = w
-	code := run([]string{"invite", "--admin"})
-	w.Close()
-	os.Stdout = old
-	out, _ := io.ReadAll(r)
-	if code != 0 || !strings.Contains(string(out), "http://127.0.0.1:8080/signup?invite=") {
-		t.Fatal(code, string(out))
+func TestInviteCommandRemoved(t *testing.T) {
+	if code := run([]string{"invite", "--admin"}); code != 2 {
+		t.Fatal(code)
 	}
 }
 
@@ -62,9 +46,8 @@ func TestDemoEnv(t *testing.T) {
 	if err := ensureDemoEnv(); err != nil {
 		t.Fatal(err)
 	}
-	url, err := demoInviteURL()
-	if err != nil || !strings.Contains(url, "http://127.0.0.1:8080/signup?invite=") {
-		t.Fatal(err, url)
+	if os.Getenv("ALLOWLIST_FILE") == "" {
+		t.Fatal("demo allowlist was not written")
 	}
 }
 

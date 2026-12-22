@@ -9,10 +9,12 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
+	"journal/allowlist"
 	"journal/lj"
 	"journal/store"
 	"journal/web"
@@ -134,6 +136,9 @@ func TestSiteFlow(t *testing.T) {
 
 	bobHash := lj.PasswordMD5("other-password")
 	srv.Source.(*lj.Fake).Password["bob"] = bobHash
+	if _, err := st.UpsertLogin(ctx, "bob", "Bob", bobHash, "cookie-bob"); err != nil {
+		t.Fatal(err)
+	}
 	jar, _ := cookiejar.New(nil)
 	bobClient := &http.Client{Jar: jar, CheckRedirect: stopRedirect}
 	loginAs(t, bobClient, ts.URL, "bob", "other-password")
@@ -194,6 +199,9 @@ func testApp(t *testing.T) (*store.Store, *web.Server, *httptest.Server, *http.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err := st.UpsertLogin(t.Context(), "ada", "Ada", lj.PasswordMD5("hello-password"), "cookie"); err != nil {
+		t.Fatal(err)
+	}
 	h, err := web.New(web.Config{
 		Secret: key, BaseURL: "http://127.0.0.1:8080", SiteName: "Journal",
 		LJSource: "xmlrpc", UserpicDir: t.TempDir(), ImageDir: t.TempDir(),
@@ -201,6 +209,15 @@ func testApp(t *testing.T) (*store.Store, *web.Server, *httptest.Server, *http.C
 	if err != nil {
 		t.Fatal(err)
 	}
+	listPath := t.TempDir() + "/allowlist.txt"
+	if err := os.WriteFile(listPath, []byte("ada admin\nbob\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	list, err := allowlist.Load(listPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Allow = list
 	ts := httptest.NewServer(h)
 	jar, err := cookiejar.New(nil)
 	if err != nil {

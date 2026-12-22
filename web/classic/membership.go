@@ -14,30 +14,21 @@ import (
 
 func signup(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 	now := time.Now()
-	if raw := r.URL.Query().Get("invite"); raw != "" && r.Method == http.MethodGet {
-		if err := s.Store.InviteOpen(r.Context(), raw, now); err != nil {
-			f.renderCode(w, http.StatusBadRequest, "signup", signupView(s, w, r, "That invite is not valid."))
-			return
-		}
-		s.WriteInvite(w, r, raw)
-		http.Redirect(w, r, "/signup", http.StatusSeeOther)
-		return
-	}
-	token, ok := s.InviteHash(r)
 	if r.Method == http.MethodGet {
-		msg := ""
-		if !ok {
-			msg = "An invite is required."
-		}
-		f.render(w, "signup", signupView(s, w, r, msg))
+		f.render(w, "signup", signupView(s, w, r, ""))
 		return
 	}
 	if r.Method != http.MethodPost {
 		http.Error(w, "method", http.StatusMethodNotAllowed)
 		return
 	}
-	if err := r.ParseForm(); err != nil || !s.CheckCSRF(r) || !ok {
+	if err := r.ParseForm(); err != nil || !s.CheckCSRF(r) {
 		http.Error(w, "The form expired. Go back and try again.", http.StatusBadRequest)
+		return
+	}
+	handle := r.FormValue("handle")
+	if s.Allow == nil || !s.Allow.Allows(handle) {
+		f.renderCode(w, http.StatusForbidden, "signup", signupView(s, w, r, "That handle is not on the membership list."))
 		return
 	}
 	ip := web.ClientIP(r)
@@ -51,7 +42,7 @@ func signup(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 		f.renderCode(w, http.StatusBadRequest, "signup", signupView(s, w, r, "The passphrases did not match."))
 		return
 	}
-	u, err := s.Store.RedeemInvite(r.Context(), token, r.FormValue("handle"), r.FormValue("display"), pass, s.Config.MaxUsers, now)
+	u, err := s.Store.CreateProfile(r.Context(), handle, r.FormValue("display"), pass, s.Allow.Admin(handle), s.Config.MaxUsers, now)
 	pass = ""
 	if err != nil {
 		msg := "Could not create the profile."
@@ -59,8 +50,6 @@ func signup(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 		switch {
 		case errors.Is(err, store.ErrFull):
 			msg = "This site is not accepting new members."
-		case errors.Is(err, store.ErrInvite):
-			msg = "That invite is not valid."
 		case errors.Is(err, vault.ErrPassphrase):
 			msg = "Use a passphrase of at least 12 characters."
 		case errors.Is(err, store.ErrHandle):
@@ -75,7 +64,6 @@ func signup(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 		f.renderCode(w, code, "signup", signupView(s, w, r, msg))
 		return
 	}
-	s.ClearInvite(w, r)
 	id, err := s.Store.CreateSession(r.Context(), u.ID, now.Add(web.SessionTTL))
 	if err != nil {
 		http.Error(w, "Could not start a session.", http.StatusInternalServerError)

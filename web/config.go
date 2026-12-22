@@ -29,6 +29,7 @@ type Config struct {
 	RetentionLocked  int
 	RetentionPublic  int
 	Credentialed     string
+	AllowlistFile    string
 	MetricsAddr      string
 	LogLevel         string
 	Deprecated       []string
@@ -60,6 +61,7 @@ func ConfigFrom(getenv func(string) string) (Config, error) {
 		ImageDir:         getenv("IMAGE_CACHE_DIR"),
 		OperatorContact:  strings.TrimSpace(getenv("OPERATOR_CONTACT")),
 		Credentialed:     getenv("CREDENTIALED_SERVICES"),
+		AllowlistFile:    strings.TrimSpace(getenv("ALLOWLIST_FILE")),
 		MetricsAddr:      getenv("METRICS_ADDR"),
 		LogLevel:         getenv("LOG_LEVEL"),
 		MaxUsers:         atoiDefault(getenv("MAX_USERS"), 30),
@@ -89,6 +91,9 @@ func ConfigFrom(getenv func(string) string) (Config, error) {
 	}
 	if cfg.Credentialed == "" {
 		cfg.Credentialed = "livejournal"
+	}
+	if cfg.AllowlistFile == "" {
+		cfg.AllowlistFile = "allowlist.txt"
 	}
 	if cfg.MetricsAddr == "" && getenv("METRICS_ADDR") == "" {
 		cfg.MetricsAddr = "127.0.0.1:9091"

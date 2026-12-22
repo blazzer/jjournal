@@ -47,10 +47,24 @@ func login(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 		web.WriteError(w, r, app.RateLimited{RetryAfter: time.Until(d.Until)})
 		return
 	} else if d.Delay > 0 {
-		time.Sleep(d.Delay)
+		web.WriteError(w, r, app.RateLimited{RetryAfter: d.Delay})
+		return
 	}
 	existing, lookupErr := s.Store.UserByUsername(ctx, username)
-	if lookupErr == nil && existing.HasVault {
+	if errors.Is(lookupErr, sql.ErrNoRows) {
+		_ = vault.Dummy(ctx)
+		s.Limits.Fail(now, username, ip)
+		f.renderCode(w, http.StatusUnauthorized, "login", struct {
+			baseView
+			Error string
+		}{baseView: baseView{SiteName: s.Config.SiteName, Title: "Log in", CSRF: s.CSRFToken(w, r)}, Error: "Those credentials were not accepted."})
+		return
+	}
+	if lookupErr != nil {
+		http.Error(w, "unavailable", http.StatusInternalServerError)
+		return
+	}
+	if existing.HasVault {
 		dek, err := s.Store.OpenVault(ctx, existing.ID, pw)
 		pw = ""
 		if err != nil {
@@ -86,9 +100,6 @@ func login(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server) {
 		return
 	}
 	if kind != app.LoginOK {
-		if errors.Is(lookupErr, sql.ErrNoRows) {
-			_ = vault.Dummy(ctx)
-		}
 		s.Limits.Fail(now, username, ip)
 		if kind == app.LoginAuth {
 			s.Limits.ServiceFail(now, ip)
@@ -403,13 +414,6 @@ func admin(f *Front, w http.ResponseWriter, r *http.Request, s *web.Server, view
 			return
 		}
 		switch r.FormValue("action") {
-		case "invite":
-			token, err := s.Store.CreateInvite(r.Context(), viewer.ID, r.FormValue("as_admin") == "1", time.Now())
-			if err != nil {
-				http.Error(w, "Could not create an invite.", http.StatusInternalServerError)
-				return
-			}
-			notice = s.Config.BaseURL + "/signup?invite=" + token
 		case "recover":
 			u, err := s.Store.UserByUsername(r.Context(), r.FormValue("handle"))
 			if err != nil {

@@ -102,12 +102,6 @@
 <p>{{.Legacy}} legacy secrets.</p>
 <form method="post" action="/admin">
 <input type="hidden" name="csrf" value="{{.CSRF}}">
-<input type="hidden" name="action" value="invite">
-<label><input type="checkbox" name="as_admin" value="1"> Admin</label>
-<button type="submit">Create invite</button>
-</form>
-<form method="post" action="/admin">
-<input type="hidden" name="csrf" value="{{.CSRF}}">
 <input type="hidden" name="action" value="recover">
 <label>Handle <input name="handle"></label>
 <button type="submit">Recovery link</button>

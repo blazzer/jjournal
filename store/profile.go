@@ -88,6 +88,66 @@ func (s *Store) InviteOpen(ctx context.Context, token string, now time.Time) err
 	return nil
 }
 
+// CreateProfile creates an allowlisted profile.
+func (s *Store) CreateProfile(ctx context.Context, handle, display, passphrase string, admin bool, maxUsers int, now time.Time) (User, error) {
+	handle, err := NormalizeHandle(handle)
+	if err != nil {
+		return User{}, err
+	}
+	if len(passphrase) < vault.MinPassphrase {
+		return User{}, vault.ErrPassphrase
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return User{}, err
+	}
+	defer tx.Rollback()
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM users`).Scan(&n); err != nil {
+		return User{}, err
+	}
+	if maxUsers > 0 && n >= maxUsers {
+		return User{}, ErrFull
+	}
+	if strings.TrimSpace(display) == "" {
+		display = handle
+	}
+	adminFlag := 0
+	if admin {
+		adminFlag = 1
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO users(handle, display_name, is_admin, ui, created_at) VALUES (?, ?, ?, 'modern', ?)`,
+		handle, display, adminFlag, FormatTime(now))
+	if err != nil {
+		return User{}, err
+	}
+	id, err := res.LastInsertId()
+	if err != nil {
+		return User{}, err
+	}
+	dek, err := vault.NewDEK()
+	if err != nil {
+		return User{}, err
+	}
+	defer clear(dek)
+	w, err := vault.SealPassphrase(ctx, passphrase, dek, vault.DEKAAD(id))
+	if err != nil {
+		return User{}, err
+	}
+	params, err := vault.MarshalParams(w.Params)
+	if err != nil {
+		return User{}, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET kdf_salt=?, kdf_params=?, dek_wrapped=? WHERE id=?`,
+		w.Salt, params, w.Wrapped, id); err != nil {
+		return User{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return User{}, err
+	}
+	return s.UserByID(ctx, id)
+}
+
 // RedeemInvite creates a profile from a single-use invite.
 func (s *Store) RedeemInvite(ctx context.Context, token, handle, display, passphrase string, maxUsers int, now time.Time) (User, error) {
 	handle, err := NormalizeHandle(handle)
