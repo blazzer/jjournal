@@ -54,7 +54,7 @@ func (f *Fallback) Login(ctx context.Context, user, pwMD5 string) (Session, erro
 		if err == nil {
 			return sess, nil
 		}
-		if IsAuth(err) {
+		if IsAuth(err) || IsBlocked(err) {
 			return Session{}, err
 		}
 		errs = append(errs, err)
@@ -69,13 +69,10 @@ func (f *Fallback) FriendList(ctx context.Context, s Session) ([]LJFriend, error
 		if err == nil {
 			return friends, nil
 		}
-		if IsAuth(err) {
+		if IsAuth(err) || IsBlocked(err) {
 			return nil, err
 		}
 		errs = append(errs, err)
-		if !IsUnsupported(err) && !IsBlocked(err) {
-			continue
-		}
 	}
 	return nil, preferErr(errs)
 }
@@ -107,7 +104,7 @@ func (f *Fallback) FriendsPage(ctx context.Context, s Session, since time.Time) 
 		if err == nil {
 			return entries, nil
 		}
-		if IsAuth(err) {
+		if IsAuth(err) || IsBlocked(err) {
 			return nil, err
 		}
 		errs = append(errs, err)

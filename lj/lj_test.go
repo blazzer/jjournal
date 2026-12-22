@@ -542,7 +542,7 @@ func TestFallbackAuthDoesNotFallThrough(t *testing.T) {
 }
 
 func TestFallbackUsesNextSource(t *testing.T) {
-	primary := &Fake{PageErr: &BlockedError{StatusCode: 429, Reason: "http 429"}, UnsupportedFriends: true}
+	primary := &Fake{PageErr: &UnsupportedError{Source: "xmlrpc", Method: "FriendsPage"}, UnsupportedFriends: true}
 	second := &Fake{Entries: map[string][]LJEntry{"ada": {{ItemID: 7, Author: "bob", Journal: "bob", Subject: "Hi", EventTime: time.Now()}}}}
 	f := NewFallback([]string{"xmlrpc", "digest"}, []LJSource{primary, second})
 	sess := NewSession("ada", PasswordMD5("hello"), "", "")
@@ -553,6 +553,26 @@ func TestFallbackUsesNextSource(t *testing.T) {
 	friends, err := f.FriendList(context.Background(), sess)
 	if err != nil || len(friends) != 0 {
 		t.Fatalf("%v %+v", err, friends)
+	}
+}
+
+func TestFallbackStopsOnBlock(t *testing.T) {
+	blocked := &BlockedError{StatusCode: 429, Reason: "http 429"}
+	primary := &Fake{LoginErr: blocked, PageErr: blocked, FriendErr: blocked}
+	second := &Fake{Entries: map[string][]LJEntry{"ada": {{ItemID: 7, Author: "bob", Journal: "bob", Subject: "Hi", EventTime: time.Now()}}}}
+	f := NewFallback([]string{"xmlrpc", "digest"}, []LJSource{primary, second})
+	if _, err := f.Login(context.Background(), "ada", PasswordMD5("hello")); !IsBlocked(err) || second.LoginCalls != 0 {
+		t.Fatalf("login %v calls %d", err, second.LoginCalls)
+	}
+	sess := NewSession("ada", PasswordMD5("hello"), "", "")
+	if _, err := f.FriendsPage(context.Background(), sess, time.Time{}); !IsBlocked(err) || second.PageCalls != 0 {
+		t.Fatalf("page %v calls %d", err, second.PageCalls)
+	}
+	if _, _, err := f.Page(context.Background(), sess, 0); !IsBlocked(err) || second.PageCalls != 0 {
+		t.Fatalf("window %v calls %d", err, second.PageCalls)
+	}
+	if _, err := f.FriendList(context.Background(), sess); !IsBlocked(err) || second.FriendCalls != 0 {
+		t.Fatalf("friends %v calls %d", err, second.FriendCalls)
 	}
 }
 
