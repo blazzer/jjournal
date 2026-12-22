@@ -1,6 +1,6 @@
 # Journal
 
-A private journal and reading room for a small, invited circle. Members write here and read one merged feed: posts from this site plus their friends' posts on LiveJournal, Dreamwidth, lj.rossia.org, and any RSS or Atom feed. Remote services are read with each member's own credentials or public feeds and are never written to.
+A private journal and reading room for a small, closed circle. Members write here and read one merged feed: posts from this site plus their friends' posts on LiveJournal, Dreamwidth, lj.rossia.org, and any RSS or Atom feed. Remote services are read with each member's own credentials or public feeds and are never written to.
 
 The design, threat model, and decisions are in [SPEC.md](SPEC.md).
 
@@ -16,7 +16,7 @@ The demo runs against recorded fixtures, with no accounts on any service and no 
 go run ./cmd/journal demo
 ```
 
-It listens on `http://127.0.0.1:8080` only and prints the demo handles and passphrases. The demo database is temporary.
+It listens on `http://127.0.0.1:8080` only and prints the demo handles. Create those profiles at `/signup`. The demo database is temporary.
 
 ## Configure
 
@@ -40,6 +40,7 @@ Copy `.env.example` to `.env` and set at least these:
 | `BASE_URL` | public `https://` origin |
 | `SITE_ADDRESS` | DNS name Caddy uses for TLS |
 | `OPERATOR_CONTACT` | your email or URL, sent in the User-Agent to the services this site reads |
+| `ALLOWLIST_FILE` | closed membership list. Default `allowlist.txt`. Not committed |
 | `SITE_NAME` | name shown in the header (default `Journal`) |
 
 Everything else has a default; the full list is in [SPEC.md §13.1](SPEC.md#131-configuration).
@@ -48,14 +49,15 @@ Everything else has a default; the full list is in [SPEC.md §13.1](SPEC.md#131-
 
 Point DNS for `SITE_ADDRESS` at the host, then:
 
+Copy `allowlist.example` to `allowlist.txt` and put one handle per line. Add `admin` after the first handle. The file stays off the repository.
+
 ```sh
 docker compose up -d --build
-docker compose exec journal journal invite --admin
 ```
 
-Open the printed link to create the first admin profile. Admins invite everyone else from the admin page. Membership stops at `MAX_USERS`.
+Each listed handle can open `/signup` once and create a profile. A handle that is not on the list cannot join. Membership also stops at `MAX_USERS`.
 
-Members sign in with a handle and passphrase, then link their service accounts in Settings. Service passwords are stored only in a vault encrypted with the member's passphrase. A forgotten passphrase cannot be recovered; an admin can issue a recovery link, and the member then re-enters their service passwords.
+Members sign in with a handle and passphrase, then link their service accounts in Settings. Service passwords are stored only in a vault encrypted with the member's passphrase. See [SECURITY.md](SECURITY.md). A forgotten passphrase cannot be recovered; an admin can issue a recovery link, and the member then re-enters their service passwords.
 
 To run without Compose:
 
@@ -84,7 +86,7 @@ go build -o journal ./cmd/journal
 - `/healthz` and `/readyz` are the health endpoints. Compose uses `/healthz`.
 - Logs are JSON on stdout, one line per request and per sync job.
 - Prometheus metrics are served on `127.0.0.1:9091`, inside the container only.
-- The admin page shows each account's and feed's sync status, paused hosts, invites, and legacy secrets.
+- The admin page shows each account's and feed's sync status, paused hosts, and legacy secrets. Membership is the allowlist file, not an admin form.
 
 ## Sync
 
@@ -108,7 +110,7 @@ Linking accounts on a service is allowed only for services listed in `CREDENTIAL
 
 ## Development
 
-One command runs the full check suite: vet, staticcheck, govulncheck, tests (with the race detector where cgo is available), short fuzz runs, the performance test, browser tests, and the container smoke test when Docker is available.
+One command runs the full check suite: gofmt, vet, staticcheck, govulncheck, tests (with the race detector where cgo is available), short fuzz runs, the performance test, browser tests, and the container smoke test when Docker is available.
 
 ```sh
 go run ./tools/check

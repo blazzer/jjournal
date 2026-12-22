@@ -16,7 +16,7 @@ import (
 )
 
 const (
-	staticcheckPkg = "honnef.co/go/tools/cmd/staticcheck@v0.8.1"
+	staticcheckPkg = "honnef.co/go/tools/cmd/staticcheck@v0.8.2"
 	govulncheckPkg = "golang.org/x/vuln/cmd/govulncheck@v1.8.0"
 )
 
@@ -40,6 +40,7 @@ func main() {
 	}
 	ci := os.Getenv("CI") == "true"
 	var results []result
+	results = append(results, gofmtStage())
 	results = append(results, runCmd("vet", "go", "vet", "./..."))
 	results = append(results, runCmd("staticcheck", "go", "run", staticcheckPkg, "./..."))
 	if *quick {
@@ -73,6 +74,50 @@ func moduleRoot() (string, error) {
 		return "", fmt.Errorf("go list -m: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+func gofmtStage() result {
+	var bad []string
+	err := filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "data", "probe-out":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") {
+			return nil
+		}
+		src, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		cmd := exec.Command("gofmt")
+		cmd.Stdin = strings.NewReader(strings.ReplaceAll(string(src), "\r\n", "\n"))
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			return fmt.Errorf("%s: %w\n%s", path, err, out)
+		}
+		got := strings.ReplaceAll(string(src), "\r\n", "\n")
+		got = strings.ReplaceAll(got, "\r", "\n")
+		want := strings.ReplaceAll(string(out), "\r\n", "\n")
+		if got != want {
+			bad = append(bad, path)
+		}
+		return nil
+	})
+	if err != nil {
+		return result{Name: "gofmt", Status: "FAIL", Reason: err.Error()}
+	}
+	if len(bad) > 0 {
+		fmt.Fprintf(os.Stderr, "--- gofmt ---\n%s\n", strings.Join(bad, "\n"))
+		return result{Name: "gofmt", Status: "FAIL", Reason: "unformatted files"}
+	}
+	return result{Name: "gofmt", Status: "PASS"}
 }
 
 func runCmd(name, bin string, args ...string) result {
@@ -224,14 +269,25 @@ func containerStage(ci bool) result {
 		return result{Name: "container", Status: "FAIL", Reason: "docker build: " + err.Error()}
 	}
 	secret := "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="
+	allowDir, err := os.MkdirTemp("", "journal-allow-")
+	if err != nil {
+		return result{Name: "container", Status: "FAIL", Reason: err.Error()}
+	}
+	defer os.RemoveAll(allowDir)
+	allowPath := filepath.Join(allowDir, "allowlist.txt")
+	if err := os.WriteFile(allowPath, []byte("ada admin\n"), 0o644); err != nil {
+		return result{Name: "container", Status: "FAIL", Reason: err.Error()}
+	}
 	run := exec.CommandContext(ctx, "docker", "run", "-d", "--name", name,
 		"--memory", "512m", "--cpus", "1",
 		"-p", "127.0.0.1::8080",
+		"-v", allowPath+":/allowlist.txt:ro",
 		"-e", "SECRET_KEY="+secret,
 		"-e", "OPERATOR_CONTACT=operator@example.com",
 		"-e", "BASE_URL=http://127.0.0.1:8080",
 		"-e", "DB_PATH=/data/journal.db",
 		"-e", "DATA_DIR=/data",
+		"-e", "ALLOWLIST_FILE=/allowlist.txt",
 		"-e", "LISTEN_ADDR=:8080",
 		"journal-check")
 	out, err := run.CombinedOutput()
@@ -271,15 +327,6 @@ func containerStage(ci bool) result {
 		return result{Name: "container", Status: "FAIL", Reason: healthErr.Error()}
 	}
 	_ = base
-	inv := exec.CommandContext(ctx, "docker", "exec", name, "journal", "invite", "--admin")
-	invOut, err := inv.CombinedOutput()
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "--- invite ---\n%s\n", invOut)
-		return result{Name: "container", Status: "FAIL", Reason: "invite: " + err.Error()}
-	}
-	if !strings.Contains(string(invOut), "http") {
-		return result{Name: "container", Status: "FAIL", Reason: "invite did not print a URL"}
-	}
 	return result{Name: "container", Status: "PASS"}
 }
 

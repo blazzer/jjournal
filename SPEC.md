@@ -1,6 +1,6 @@
 # Journal: design
 
-A private journal and reading room for a small, invited circle. Members write posts here and read, in one feed, what their friends post here and on other journal services. Remote services are read through each member's own credentials or public feeds, and are never written to.
+A private journal and reading room for a small, closed circle. Members write posts here and read, in one feed, what their friends post here and on other journal services. Remote services are read through each member's own credentials or public feeds, and are never written to.
 
 ## 1. Problem and users
 
@@ -109,7 +109,7 @@ type Service interface {
 
 | ID | Host | Credentialed reading | Public feed | Handle |
 | --- | --- | --- | --- | --- |
-| `livejournal` | livejournal.com | XML-RPC with digest and scrape fallbacks | `/data/atom` | username |
+| `livejournal` | livejournal.com | XML-RPC, with digest or scrape only when the preferred method is unsupported. A block stops the chain | `/data/atom` | username |
 | `dreamwidth` | dreamwidth.org | XML-RPC, if the probe confirms `getfriendspage` | `/data/atom` | username |
 | `rossia` | lj.rossia.org | XML-RPC, if the probe confirms `getfriendspage` | `/users/<name>/data/rss` | username |
 | `feed` | any | none | the URL itself (RSS or Atom) | feed URL |
@@ -130,12 +130,12 @@ The classic and modern UIs differ in more than styling. Classic is HTML only: fu
 
 `cmd/journal` is the composition root. It reads config, opens the store (running migrations and the pre-migration backup), builds the outbound client, registry, scheduler, and web server, and owns shutdown order: stop accepting HTTP, drain HTTP (10 s), stop the scheduler and wait for in-flight jobs (30 s), stop the backup job, close the store.
 
-Subcommands: `serve` (default), `invite`, `backup`, `restore`, `rotate-keys`, `demo`.
+Subcommands: `serve` (default), `backup`, `restore`, `rotate-keys`, `demo`.
 
 ## 5. Membership and identity
 
 - A member is a local profile: a handle (unique, lowercase, `[a-z0-9_]{2,30}`), display name, passphrase, and zero or more linked service accounts.
-- Membership is by invite only. An invite is a single-use link that expires after 7 days. Admins create invites in the admin page; the operator creates the first admin invite with `journal invite --admin`. Signups stop at `MAX_USERS`.
+- Membership is a closed allowlist in `ALLOWLIST_FILE`, outside the repository. A handle on that list may create one profile. A line may end with `admin`. Signups stop at `MAX_USERS`. There are no invite links.
 - Admin is a flag on the profile, not a position in the table. There can be several admins.
 - The signup page states that the operator of this site can technically read everything stored here, including mirrored friends-locked posts.
 
@@ -144,7 +144,7 @@ Subcommands: `serve` (default), `invite`, `backup`, `restore`, `rotate-keys`, `d
 | Path | Who | Result |
 | --- | --- | --- |
 | Handle + passphrase | any member | session |
-| Service username + password | only a service account that is linked to no profile, which exists only for members who joined before profiles existed | forced profile creation, then session |
+| Service username + password | only an existing account that has no passphrase yet | session for that legacy account |
 | Service username + password | a service account linked to a profile | refused: "Sign in with your handle and passphrase" |
 
 A service password never grants a session to an existing profile. Linking a service account happens in settings, while signed in, and requires that service's password.
@@ -185,7 +185,7 @@ A member can delete their profile from settings after re-entering their passphra
 
 - Failures are counted per (handle, client IP): 5 in 15 minutes pauses that pair for 15 minutes.
 - Per client IP: 20 failures in 15 minutes pauses the IP.
-- Per handle across all IPs: each failure adds a delay (1 s, doubling, capped at 30 s). Nobody can lock a member out; they can only slow attempts down.
+- Per handle across all IPs: each failure adds a delay (1 s, doubling, capped at 30 s). A request during that delay gets HTTP 429 and `Retry-After`. The handler does not sleep. Nobody can lock a member out; they can only slow attempts down.
 - Unknown handles run a full argon2 derivation against a dummy vault, so timing does not reveal which handles exist.
 - At most 2 derivations run at once. A request that waits more than 5 seconds for a slot gets HTTP 503 with `Retry-After`.
 - Service-password attempts (legacy sign-in and linking) are limited to 5 failures per hour per profile or IP, so the site cannot be used to guess passwords for a service.
@@ -201,7 +201,7 @@ A member can delete their profile from settings after re-entering their passphra
   - `Referrer-Policy: same-origin`;
   - `X-Content-Type-Options: nosniff`.
 - No inline script or inline event handlers.
-- No credentials or long-lived secrets in URLs. Single-use invite and recovery tokens are the only exception: they are exchanged for a cookie on first use, and the browser is redirected to a clean URL.
+- No credentials or long-lived secrets in URLs. A single-use recovery token is the only exception: it is exchanged for a cookie on first use, and the browser is redirected to a clean URL.
 - Remote HTML is sanitized when stored and again when rendered, with an allowlist close to LiveJournal's. Every image is served through the site's own signed proxy.
 
 ### 6.5 Outbound requests
@@ -212,7 +212,7 @@ All outbound HTTP goes through one hub client:
 - **Identity.** `User-Agent: Journal/<version> (private reader; +<OPERATOR_CONTACT>)`. The client never presents itself as a browser.
 - **Pacing.** At most 2 API requests in flight across the process, and at least 1 second between requests to the same API host. Image hosts are a separate lane: at most 4 in flight and at least 250 ms apart per host.
 - **Response limits.** Size caps: 5 MB per image, 10 MB per API or feed response. Timeouts of 10 s to connect and 30 s in total.
-- **Pauses.** `Retry-After` is honoured. HTTP 429, 403 with block markers, or a captcha page pauses that host, not only that account, for the longer of `Retry-After` or 6 hours. Host pauses are stored in the database and survive restarts.
+- **Pauses.** `Retry-After` is honoured. HTTP 429, 403 with block markers, or a captcha page pauses that host, not only that account, for the longer of `Retry-After` or 6 hours. A block does not fall through to digest or scrape. Host pauses are stored in the database and survive restarts.
 
 ### 6.6 Threat model
 
@@ -220,7 +220,7 @@ Assets: native posts and comments, mirrored friends-locked posts written by peop
 
 | Actor | Can | Mitigation | Residual risk |
 | --- | --- | --- | --- |
-| Internet attacker, no account | reach login, signup, static files | invite-only signup, rate limits, CSRF, CSP, SSRF guard | none known |
+| Internet attacker, no account | reach login, signup, static files | allowlist signup, rate limits, CSRF, CSP, SSRF guard | none known |
 | Attacker holding a member's service password | try to sign in or take over | service password never grants a session to a profile | can read that service directly, which is outside this site |
 | Another member | request any URL | authorization in `app` for every entry, comment, and list; tested as a matrix | none known |
 | Thief of a database copy | offline access | secrets under DEKs need passphrases (argon2id); tokens and signatures need `SECRET_KEY` | native posts and mirrored posts are plaintext in the file |
@@ -362,13 +362,13 @@ Both lists live on `/manage/friends`. The suppressed list also appears on the ow
 | Path | Purpose |
 | --- | --- |
 | `/login`, `/logout` | sign in and out (5.1) |
-| `/signup?invite=…` | create a profile from an invite |
+| `/signup` | create a profile for an allowlisted handle |
 | `/recover?token=…` | recovery (5.2) |
 | `/~{handle}/`, `/~{handle}/friends`, `/~{handle}/{id}.html`, `/~{handle}/profile` | journal, reading page, entry, profile |
 | `/update` | post editor |
 | `/manage/friends`, `/manage/friends/delete` | lists and delete confirmation |
 | `/settings` | display name, UI, passphrase, linked accounts, delete profile |
-| `/admin` | members, invites, recovery, sync and feed status, host pauses, legacy secrets, key figures |
+| `/admin` | members, recovery, sync and feed status, host pauses, legacy secrets, key figures |
 | `/img`, `/userpics/…` | cached images |
 | `/healthz`, `/readyz` | liveness; readiness (database reachable, migrations current) |
 | `/m/…` | modern-only fragments, each with a plain form equivalent |
@@ -392,6 +392,7 @@ Both lists live on `/manage/friends`. The suppressed list also appears on the ow
 | `RETENTION_LOCKED_DAYS` / `RETENTION_PUBLIC_DAYS` | 30 / 90 | remote content retention |
 | `LJ_SOURCE` | `xmlrpc` | preferred LiveJournal read method |
 | `CREDENTIALED_SERVICES` | `livejournal` | services allowed to link accounts and read friends pages |
+| `ALLOWLIST_FILE` | `allowlist.txt` | closed membership list, not stored in the repository |
 | `LISTEN_ADDR` | `:8080` | HTTP listener |
 | `METRICS_ADDR` | `127.0.0.1:9091` | Prometheus metrics; empty disables |
 | `LOG_LEVEL` | `info` | log level |
@@ -473,8 +474,8 @@ Every check runs automatically, locally through one command and in CI on every p
   - Load more;
   - keyboard navigation;
   - the same flows with JavaScript disabled.
-- **Container smoke test:** build the image, run it under the 512 MB limit, check `/healthz` and `/readyz`, and create an admin invite.
-- **CI gates:** `go vet`, `staticcheck`, `govulncheck`, `go test -race`, short fuzz runs, perf, e2e, and container smoke.
+- **Container smoke test:** build the image, run it under the 512 MB limit, and check `/healthz` and `/readyz`.
+- **CI gates:** `gofmt`, `go vet`, `staticcheck`, `govulncheck`, `go test -race`, short fuzz runs, perf, e2e, and container smoke.
 
 ## 15. Decisions
 
