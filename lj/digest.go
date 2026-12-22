@@ -22,19 +22,11 @@ import (
 type Digest struct {
 	Client *http.Client
 	URLFor func(user string) (string, error)
-	Gate   *Gate
 }
 
 // NewDigest returns a digest source. A nil URLFor uses the live LiveJournal URL.
 func NewDigest(client *http.Client) *Digest {
 	return &Digest{Client: client, URLFor: DefaultDigestURL}
-}
-
-func (d *Digest) client() *http.Client {
-	if d.Client != nil {
-		return d.Client
-	}
-	return &http.Client{Timeout: 30 * time.Second}
 }
 
 func (d *Digest) feedURL(user string) (string, error) {
@@ -77,6 +69,18 @@ func (d *Digest) FriendsPage(ctx context.Context, s Session, since time.Time) ([
 	return FilterSince(entries, since), nil
 }
 
+// Page returns this user's feed. Older skips are not available over digest.
+func (d *Digest) Page(ctx context.Context, s Session, skip int) ([]LJEntry, bool, error) {
+	if skip > 0 {
+		return nil, true, &UnsupportedError{Source: "digest", Method: "Page"}
+	}
+	entries, err := d.FriendsPage(ctx, s, time.Time{})
+	if err != nil {
+		return nil, false, err
+	}
+	return entries, true, nil
+}
+
 // Fetch performs an anonymous or digest-authenticated GET.
 // When authenticate is true, secret is the HTTP digest password.
 func (d *Digest) Fetch(ctx context.Context, user, secret string, authenticate bool) ([]byte, int, error) {
@@ -88,11 +92,11 @@ func (d *Digest) Fetch(ctx context.Context, user, secret string, authenticate bo
 	if err != nil {
 		return nil, 0, err
 	}
-	req.Header.Set("User-Agent", UserAgent)
-	if err := d.Gate.Wait(ctx); err != nil {
+	client, err := useClient(d.Client)
+	if err != nil {
 		return nil, 0, err
 	}
-	resp, err := d.client().Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -157,12 +161,8 @@ func (d *Digest) Fetch(ctx context.Context, user, secret string, authenticate bo
 	if err != nil {
 		return nil, 0, err
 	}
-	req2.Header.Set("User-Agent", UserAgent)
 	req2.Header.Set("Authorization", auth)
-	if err := d.Gate.Wait(ctx); err != nil {
-		return nil, 0, err
-	}
-	resp2, err := d.client().Do(req2)
+	resp2, err := client.Do(req2)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -44,6 +44,8 @@ h1, h2 { font-weight: 600; line-height: 1.2; }
 .via { margin-left: 0.4rem; font-size: 0.8rem; letter-spacing: 0.04em; text-transform: uppercase; }
 .sec { width: 1rem; height: 1rem; vertical-align: middle; }
 .userhead { width: 16px; height: 16px; vertical-align: text-bottom; }
+.cut { margin: 0.6rem 0; }
+.cut > summary { cursor: pointer; }
 .body img, .comment-body img { max-width: 100%; height: auto; }
 .banner, .note { background: var(--banner); padding: 0.6rem 0.8rem; }
 form { display: flex; flex-direction: column; gap: 0.6rem; margin: 1rem 0; }
@@ -64,6 +66,11 @@ th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 0.35re
 .people { list-style: none; padding: 0; }
 .people li { display: flex; gap: 0.6rem; align-items: center; }
 .people form { margin: 0; }
+.sticky { position: sticky; top: 0; background: var(--paper); z-index: 1; }
+.modern { --accent: #1d4e89; }
+@media (prefers-reduced-motion: reduce) {
+  .sticky { position: static; }
+}
 @media (max-width: 700px) {
   .columns { display: block; }
   .side { width: auto; margin-bottom: 1rem; }

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -10,6 +11,36 @@ import (
 
 	"journal/lj"
 )
+
+func TestRotateSecrets(t *testing.T) {
+	dir := t.TempDir()
+	path := dir + "/t.db"
+	oldKey := bytes.Repeat([]byte{3}, 32)
+	newKey := bytes.Repeat([]byte{4}, 32)
+	s, err := Open(path, oldKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pw := strings.Repeat("ab", 16)
+	if _, err := s.UpsertLogin(t.Context(), "ada", "Ada", pw, "cookie-1"); err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s, err = Open(path, newKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.SetPrevious(oldKey)
+	if err := s.RotateSecrets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	s.SetPrevious(nil)
+	got, cookie, err := s.Secrets(t.Context(), 1)
+	if err != nil || got != pw || cookie != "cookie-1" {
+		t.Fatalf("%q %q %v", got, cookie, err)
+	}
+}
 
 func testKey() []byte {
 	b := make([]byte, 32)
@@ -196,7 +227,7 @@ func TestMigratedExclusionAndNativeSecurity(t *testing.T) {
 	bob, _ := s.UpsertLogin(ctx, "bob", "Bob", strings.Repeat("b", 32), "")
 	cara, _ := s.UpsertLogin(ctx, "cara", "Cara", strings.Repeat("c", 32), "")
 	when := time.Date(2024, 6, 1, 0, 0, 0, 0, time.UTC)
-	if _, err := s.db.Exec(`UPDATE users SET migrated_at=? WHERE id=?`, formatTime(when), bob.ID); err != nil {
+	if _, err := s.db.Exec(`UPDATE users SET migrated_at=? WHERE id=?`, FormatTime(when), bob.ID); err != nil {
 		t.Fatal(err)
 	}
 	before := LJEntryIn{ItemID: 1, Journal: "bob", Author: "bob", Security: "public", BodyHTML: "old", EventTime: when.Add(-time.Hour)}
@@ -304,7 +335,7 @@ func TestMigratedExclusionAndNativeSecurity(t *testing.T) {
 	}
 	var migrated string
 	s.db.QueryRow(`SELECT migrated_at FROM users WHERE id=?`, bob.ID).Scan(&migrated)
-	if migrated != formatTime(when) {
+	if migrated != FormatTime(when) {
 		t.Fatal("first post should not move migrated_at", migrated)
 	}
 }

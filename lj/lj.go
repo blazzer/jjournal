@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"sync"
 	"time"
@@ -14,18 +15,26 @@ import (
 
 const (
 	XMLRPCEndpoint = "https://www.livejournal.com/interface/xmlrpc"
+	APIHost        = "www.livejournal.com"
 	ClientVersion  = "Journal/1.0"
-	// Browser-like, so LiveJournal does not treat the client as a bot.
-	UserAgent      = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36"
 	ItemShow       = 50
 	MaxScrapePages = 5
 )
+
+func useClient(c *http.Client) (*http.Client, error) {
+	if c == nil {
+		return nil, errors.New("lj: http client is required")
+	}
+	return c, nil
+}
 
 // LJSource is the read-only LiveJournal bridge.
 type LJSource interface {
 	Login(ctx context.Context, user string, pwMD5 string) (Session, error)
 	FriendList(ctx context.Context, s Session) ([]LJFriend, error)
 	FriendsPage(ctx context.Context, s Session, since time.Time) ([]LJEntry, error)
+	// Page loads one friends-page window. end is true when the service has no older page.
+	Page(ctx context.Context, s Session, skip int) (entries []LJEntry, end bool, err error)
 }
 
 // Session is an in-memory LJ login. String redacts secrets.
@@ -316,6 +325,11 @@ func LooksLikeCaptcha(body []byte) bool {
 func LooksLikeLoginPage(body []byte) bool {
 	s := strings.ToLower(string(body))
 	return strings.Contains(s, "<form") && strings.Contains(s, `type="password"`)
+}
+
+// ProfileURL is the public journal home for a LiveJournal username.
+func ProfileURL(name string) string {
+	return "https://" + name + ".livejournal.com/"
 }
 
 // DefaultDigestURL is one user's authenticated RSS feed.

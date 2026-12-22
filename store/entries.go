@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -27,24 +28,24 @@ type LJEntryIn struct {
 
 // Entry is a stored post.
 type Entry struct {
-	ID            int64
-	Source        string
-	Author        string
-	Journal       string
-	ItemID        int64
-	URL           string
-	Subject       string
-	BodyHTML      string
-	Security      string
-	AllowMask     uint32
-	EventTime     time.Time
-	UserpicURL    string
-	Mood          string
-	Music         string
-	CommentCount  int
-	JournalType   string
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
+	ID           int64
+	Source       string
+	Author       string
+	Journal      string
+	ItemID       int64
+	URL          string
+	Subject      string
+	BodyHTML     string
+	Security     string
+	AllowMask    uint32
+	EventTime    time.Time
+	UserpicURL   string
+	Mood         string
+	Music        string
+	CommentCount int
+	JournalType  string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 // Comment is a native comment.
@@ -82,15 +83,15 @@ func (s *Store) UpsertLJEntry(ctx context.Context, viewerID int64, in LJEntryIn)
 	defer tx.Rollback()
 	now := time.Now().UTC()
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM entries WHERE source='lj' AND journal_lj_username=? AND lj_itemid=?`, in.Journal, in.ItemID).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM entries WHERE source='remote' AND service='livejournal' AND journal_username=? AND remote_id=?`, in.Journal, strconv.FormatInt(in.ItemID, 10)).Scan(&id)
 	if err == sql.ErrNoRows {
 		res, err := tx.ExecContext(ctx, `INSERT INTO entries(
-			source, author_lj_username, journal_lj_username, lj_itemid, lj_url, subject, body_html,
-			security, allowmask, event_time, userpic_url, mood, music, lj_comment_count, journal_type,
-			created_at, updated_at) VALUES ('lj', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			in.Author, in.Journal, in.ItemID, in.URL, in.Subject, in.BodyHTML, in.Security, in.AllowMask,
-			formatTime(in.EventTime), in.UserpicURL, in.Mood, in.Music, in.CommentCount, in.JournalType,
-			formatTime(now), formatTime(now))
+			service, origin, source, author_username, journal_username, remote_id, url, subject, body_html,
+			security, allowmask, event_time, userpic_url, mood, music, comment_count, journal_type,
+			last_seen_at, created_at, updated_at) VALUES ('livejournal', 'friendspage', 'remote', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			in.Author, in.Journal, strconv.FormatInt(in.ItemID, 10), in.URL, in.Subject, in.BodyHTML, in.Security, in.AllowMask,
+			FormatTime(in.EventTime), in.UserpicURL, in.Mood, in.Music, in.CommentCount, in.JournalType,
+			FormatTime(now), FormatTime(now), FormatTime(now))
 		if err != nil {
 			return 0, err
 		}
@@ -101,11 +102,11 @@ func (s *Store) UpsertLJEntry(ctx context.Context, viewerID int64, in LJEntryIn)
 	} else if err != nil {
 		return 0, err
 	} else {
-		_, err = tx.ExecContext(ctx, `UPDATE entries SET author_lj_username=?, lj_url=?, subject=?, body_html=?,
-			security=?, allowmask=?, event_time=?, userpic_url=?, mood=?, music=?, lj_comment_count=?,
-			journal_type=?, updated_at=? WHERE id=?`,
-			in.Author, in.URL, in.Subject, in.BodyHTML, in.Security, in.AllowMask, formatTime(in.EventTime),
-			in.UserpicURL, in.Mood, in.Music, in.CommentCount, in.JournalType, formatTime(now), id)
+		_, err = tx.ExecContext(ctx, `UPDATE entries SET author_username=?, url=?, subject=?, body_html=?,
+			security=?, allowmask=?, event_time=?, userpic_url=?, mood=?, music=?, comment_count=?,
+			journal_type=?, last_seen_at=?, updated_at=? WHERE id=?`,
+			in.Author, in.URL, in.Subject, in.BodyHTML, in.Security, in.AllowMask, FormatTime(in.EventTime),
+			in.UserpicURL, in.Mood, in.Music, in.CommentCount, in.JournalType, FormatTime(now), FormatTime(now), id)
 		if err != nil {
 			return 0, err
 		}
@@ -143,11 +144,11 @@ func (s *Store) CreateNativeEntry(ctx context.Context, authorID int64, in LJEntr
 	}
 	defer tx.Rollback()
 	res, err := tx.ExecContext(ctx, `INSERT INTO entries(
-		source, author_lj_username, journal_lj_username, lj_url, subject, body_html, security, allowmask,
-		event_time, userpic_url, mood, music, lj_comment_count, journal_type, created_at, updated_at)
-		VALUES ('native', ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 0, 'P', ?, ?)`,
+		service, origin, source, author_username, journal_username, url, subject, body_html, security, allowmask,
+		event_time, userpic_url, mood, music, comment_count, journal_type, last_seen_at, created_at, updated_at)
+		VALUES ('local', 'native', 'native', ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?, 0, 'P', ?, ?, ?)`,
 		author.Username, author.Username, in.Subject, in.BodyHTML, in.Security, in.AllowMask,
-		formatTime(in.EventTime), in.UserpicURL, in.Mood, in.Music, formatTime(now), formatTime(now))
+		FormatTime(in.EventTime), in.UserpicURL, in.Mood, in.Music, FormatTime(now), FormatTime(now), FormatTime(now))
 	if err != nil {
 		return 0, err
 	}
@@ -155,7 +156,7 @@ func (s *Store) CreateNativeEntry(ctx context.Context, authorID int64, in LJEntr
 	if err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET migrated_at=? WHERE id=? AND migrated_at IS NULL`, formatTime(in.EventTime), authorID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET migrated_at=? WHERE id=? AND migrated_at IS NULL`, FormatTime(in.EventTime), authorID); err != nil {
 		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
@@ -192,7 +193,7 @@ func (s *Store) AddComment(ctx context.Context, entryID, parentID, authorID int6
 		parent = parentID
 	}
 	res, err := s.db.ExecContext(ctx, `INSERT INTO comments(entry_id, parent_id, author_user_id, body_html, created_at, deleted)
-		VALUES (?, ?, ?, ?, ?, 0)`, entryID, parent, authorID, body, formatTime(at))
+		VALUES (?, ?, ?, ?, ?, 0)`, entryID, parent, authorID, body, FormatTime(at))
 	if err != nil {
 		return 0, err
 	}
@@ -201,8 +202,8 @@ func (s *Store) AddComment(ctx context.Context, entryID, parentID, authorID int6
 
 // ListComments returns comments on an entry in id order.
 func (s *Store) ListComments(ctx context.Context, entryID int64) ([]Comment, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.author_user_id, u.lj_username, c.body_html, c.created_at, c.deleted
-		FROM comments c JOIN users u ON u.id = c.author_user_id
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.entry_id, c.parent_id, c.author_user_id, u.handle, c.body_html, c.created_at, c.deleted
+		FROM comments c LEFT JOIN users u ON u.id = c.author_user_id
 		WHERE c.entry_id=? ORDER BY c.id`, entryID)
 	if err != nil {
 		return nil, err
@@ -211,15 +212,20 @@ func (s *Store) ListComments(ctx context.Context, entryID int64) ([]Comment, err
 	var out []Comment
 	for rows.Next() {
 		var c Comment
-		var parent sql.NullInt64
+		var parent, author sql.NullInt64
+		var name sql.NullString
 		var created string
 		var deleted int
-		if err := rows.Scan(&c.ID, &c.EntryID, &parent, &c.AuthorID, &c.Author, &c.BodyHTML, &created, &deleted); err != nil {
+		if err := rows.Scan(&c.ID, &c.EntryID, &parent, &author, &name, &c.BodyHTML, &created, &deleted); err != nil {
 			return nil, err
 		}
 		if parent.Valid {
 			c.ParentID = parent.Int64
 		}
+		if author.Valid {
+			c.AuthorID = author.Int64
+		}
+		c.Author = name.String
 		c.CreatedAt = parseTime(sql.NullString{String: created, Valid: true})
 		c.Deleted = deleted != 0
 		out = append(out, c)
@@ -229,16 +235,17 @@ func (s *Store) ListComments(ctx context.Context, entryID int64) ([]Comment, err
 
 // DeleteComment soft-deletes a comment for its author or the entry author.
 func (s *Store) DeleteComment(ctx context.Context, viewerID, commentID int64) error {
-	var authorID, entryAuthor int64
+	var authorID sql.NullInt64
+	var entryAuthor int64
 	err := s.db.QueryRowContext(ctx, `SELECT c.author_user_id, eu.id
 		FROM comments c
 		JOIN entries e ON e.id = c.entry_id
-		JOIN users eu ON eu.lj_username = e.author_lj_username
+		JOIN users eu ON eu.handle = e.author_username
 		WHERE c.id=?`, commentID).Scan(&authorID, &entryAuthor)
 	if err != nil {
 		return err
 	}
-	if viewerID != authorID && viewerID != entryAuthor {
+	if viewerID != entryAuthor && (!authorID.Valid || viewerID != authorID.Int64) {
 		return fmt.Errorf("store: cannot delete comment")
 	}
 	_, err = s.db.ExecContext(ctx, `UPDATE comments SET deleted=1, body_html='' WHERE id=?`, commentID)
@@ -248,7 +255,7 @@ func (s *Store) DeleteComment(ctx context.Context, viewerID, commentID int64) er
 // LatestUserpic returns the newest userpic URL for a username.
 func (s *Store) LatestUserpic(ctx context.Context, username string) (string, error) {
 	var url string
-	err := s.db.QueryRowContext(ctx, `SELECT userpic_url FROM entries WHERE author_lj_username=? AND userpic_url != '' ORDER BY event_time DESC, id DESC LIMIT 1`, username).Scan(&url)
+	err := s.db.QueryRowContext(ctx, `SELECT userpic_url FROM entries WHERE author_username=? AND userpic_url != '' ORDER BY event_time DESC, id DESC LIMIT 1`, username).Scan(&url)
 	if err == sql.ErrNoRows {
 		return "", nil
 	}

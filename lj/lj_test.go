@@ -229,19 +229,8 @@ func TestCaptchaDetection(t *testing.T) {
 	}
 }
 
-func TestGateAndPagingLimit(t *testing.T) {
-	g := NewGate(30 * time.Millisecond)
-	start := time.Now()
+func TestPagingLimit(t *testing.T) {
 	ctx := context.Background()
-	if err := g.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := g.Wait(ctx); err != nil {
-		t.Fatal(err)
-	}
-	if time.Since(start) < 30*time.Millisecond {
-		t.Fatal("gate did not space calls")
-	}
 	err := classifyFault(&FaultError{Code: 209, Message: "bad skip"})
 	if !IsLimit(err) {
 		t.Fatal(err)
@@ -494,7 +483,7 @@ func TestScrapeSkipAndBlocked(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		skips = append(skips, r.URL.RawQuery)
 		if r.Header.Get("Cookie") == "" {
-			http.Error(w, "no cookie", 401)
+			http.Error(w, "no cookie", http.StatusUnauthorized)
 			return
 		}
 		if strings.Contains(r.URL.RawQuery, "skip=20") {
@@ -562,11 +551,8 @@ func TestFallbackUsesNextSource(t *testing.T) {
 		t.Fatalf("%v %+v", err, entries)
 	}
 	friends, err := f.FriendList(context.Background(), sess)
-	if err != nil || friends != nil && len(friends) != 0 {
-		// second fake has no friends; unsupported then empty success
-	}
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(friends) != 0 {
+		t.Fatalf("%v %+v", err, friends)
 	}
 }
 
@@ -643,7 +629,7 @@ func TestProbeSkipAndSuccess(t *testing.T) {
 			w.Write(page)
 			return
 		}
-		http.Error(w, "no cookie", 401)
+		http.Error(w, "no cookie", http.StatusUnauthorized)
 	}))
 	defer srv.Close()
 	out := t.TempDir()
