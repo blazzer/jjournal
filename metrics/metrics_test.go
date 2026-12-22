@@ -5,6 +5,7 @@ import (
 	"os"
 	"testing"
 
+	"journal/internal/goldcmp"
 	"journal/metrics"
 )
 
@@ -34,7 +35,8 @@ func TestExpositionGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if buf.String() != string(want) {
+	// Line endings are ignored on purpose; see goldcmp.Canonical.
+	if !goldcmp.Equal(buf.String(), string(want)) {
 		t.Fatalf("golden mismatch\n%s", buf.String())
 	}
 }

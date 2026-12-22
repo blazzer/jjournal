@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"journal/internal/goldcmp"
 )
 
 // seedV1Path applies migrations 001 and 002 plus testdata/v1_seed.sql and
@@ -206,7 +208,8 @@ func TestV1FeedGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(want) != string(raw) {
+	// Line endings are ignored on purpose; see goldcmp.Canonical.
+	if !goldcmp.Equal(string(want), string(raw)) {
 		t.Fatalf("golden mismatch (%d vs %d bytes); set UPDATE_GOLDEN=1 to rewrite", len(want), len(raw))
 	}
 }
